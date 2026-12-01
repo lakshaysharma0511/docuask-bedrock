@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocuAsk</title>
+<style>
+  :root { --bg:#eef2f6; --ink:#14213d; --muted:#5b6b86; --line:#c9d3e0; --accent:#e4572e; --mark:#ffe066; --card:#fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1a2e; --ink:#e8eefb; --muted:#9fb0cc; --line:#2a3b5c; --accent:#ff7a52; --mark:#6b5a10; --card:#17253f; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 "Segoe UI",system-ui,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:40px 20px 80px; }
+  h1 { font-size:2rem; margin:0 0 4px; letter-spacing:-.02em; }
+  .sub { color:var(--muted); margin:0 0 28px; }
+  .drop { display:block; border:2px dashed var(--line); border-radius:6px; padding:28px; text-align:center; cursor:pointer; background:var(--card); }
+  .drop:hover, .drop:focus-within { border-color:var(--accent); }
+  .drop input { position:absolute; opacity:0; pointer-events:none; }
+  #status { margin:12px 0 0; color:var(--muted); min-height:1.5em; }
+  form { display:flex; gap:8px; margin:24px 0; }
+  input[type=text] { flex:1; padding:12px 14px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); font:inherit; }
+  button { padding:12px 20px; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  :focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  .qa { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:18px 20px; margin-bottom:16px; }
+  .q { font-weight:600; margin:0 0 8px; }
+  .a { white-space:pre-wrap; margin:0 0 12px; }
+  details { color:var(--muted); font-size:.9rem; }
+  .src { border-left:4px solid var(--line); padding:4px 10px; margin:8px 0; }
+  .src.top { border-left-color:var(--mark); background:color-mix(in srgb,var(--mark) 25%,transparent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>DocuAsk</h1>
+  <p class="sub">Upload a PDF, ask a question, get an answer with the page it came from.</p>
+
+  <label class="drop">
+    <input id="file" type="file" accept="application/pdf">
+    <span id="dropText">Choose a PDF to upload</span>
+  </label>
+  <p id="status" role="status"></p>
+
+  <form id="askForm">
+    <input id="question" type="text" placeholder="Ask something about the document" disabled required>
+    <button id="askBtn" disabled>Ask</button>
+  </form>
+  <section id="log"></section>
+</main>
+<script>
+let docId = null;
+const $ = id => document.getElementById(id);
+const status = t => $("status").textContent = t;
+
+$("file").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  status("Reading and indexing " + f.name + "…");
+  const fd = new FormData(); fd.append("file", f);
+  try {
+    const r = await fetch("/upload", { method:"POST", body:fd });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || "Upload failed");
+    docId = j.doc_id;
+    $("dropText").textContent = f.name;
+    status(`Ready: ${j.pages} pages, ${j.chunks} passages indexed.`);
+    $("question").disabled = $("askBtn").disabled = false;
+    $("question").focus();
+  } catch (err) { status("Upload failed: " + err.message); }
+});
+
+$("askForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const q = $("question").value.trim(); if (!q || !docId) return;
+  $("askBtn").disabled = true; status("Searching the document…");
+  try {
+    const r = await fetch("/ask", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({doc_id:docId, question:q}) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || "Request failed");
+    const box = document.createElement("div"); box.className = "qa";
+    const qEl = document.createElement("p"); qEl.className = "q"; qEl.textContent = q;
+    const aEl = document.createElement("p"); aEl.className = "a"; aEl.textContent = j.answer;
+    const det = document.createElement("details");
+    const sum = document.createElement("summary"); sum.textContent = `Passages used (${j.sources.length})`;
+    det.append(sum);
+    j.sources.forEach((s, i) => {
+      const d = document.createElement("div"); d.className = "src" + (i === 0 ? " top" : "");
+      d.textContent = `Page ${s.page}: ${s.text}…`; det.append(d);
+    });
+    box.append(qEl, aEl, det);
+    $("log").prepend(box);
+    $("question").value = ""; status("");
+  } catch (err) { status("Could not answer: " + err.message); }
+  $("askBtn").disabled = false;
+});
+</script>
+</body>
+</html>
